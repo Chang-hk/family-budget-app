@@ -9,6 +9,7 @@ st.set_page_config(page_title="我的家庭記帳本", page_icon="💰", layout=
 
 API_URL = st.secrets["API_URL"]
 APP_PIN = st.secrets["APP_PASSWORD"]
+API_KEY = st.secrets["API_KEY"]
 
 if "unlocked" not in st.session_state:
     st.session_state.unlocked = False
@@ -65,9 +66,8 @@ if not st.session_state.unlocked:
     st.stop()
 
 @st.cache_data(ttl=120)
-def fetch_cloud_data_v3():
-    headers = {"User-Agent": "Mozilla/5.0"}
-    res = requests.get(API_URL, headers=headers, allow_redirects=True, timeout=45)
+def fetch_cloud_data_v4():
+    res = requests.post(API_URL, json={"action": "get_all", "key": API_KEY}, timeout=45)
     try:
         return res.json()
     except Exception as e:
@@ -120,6 +120,7 @@ with tab1:
             amt = calc_expr(in_expr)
             neg_amt = -abs(amt)
             payload = {
+                "key": API_KEY,
                 "date": in_date.strftime("%Y-%m-%d"),
                 "account": in_acc,
                 "main_cat": in_main,
@@ -137,7 +138,7 @@ with tab1:
                 st.error("寫入失敗，請稍後再試")
         except Exception as e:
             st.warning(f"請檢查金額格式是否正確（{e}）")
-cloud_data = fetch_cloud_data_v3()
+cloud_data = fetch_cloud_data_v4()
 logs_raw = cloud_data.get("logs", [])
 years_raw = cloud_data.get("years", {})
 
@@ -312,6 +313,7 @@ with tab2:
                         if st.form_submit_button("同步更新至 Google Sheets"):
                             upd_payload = {
                                 "action": "update_income",
+                                "key": API_KEY,
                                 "year": sel_year,
                                 "month_zh": sel_month,
                                 "values": {"收入 1": f_inc1, "公積金": f_mpf1, "收入 2": f_inc2, "強積金": f_mpf2}
