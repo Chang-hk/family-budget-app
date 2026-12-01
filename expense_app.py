@@ -1,0 +1,383 @@
+import datetime
+import re
+import pandas as pd
+import requests
+import streamlit as st
+import altair as alt
+
+st.set_page_config(page_title="我的家庭記帳本", page_icon="💰", layout="wide")
+
+API_URL = st.secrets["API_URL"]
+APP_PIN = st.secrets["APP_PASSWORD"]
+
+if "unlocked" not in st.session_state:
+    st.session_state.unlocked = False
+if "fail_count" not in st.session_state:
+    st.session_state.fail_count = 0
+
+if not st.session_state.unlocked:
+    st.title("🔒 私人家庭記帳本")
+    if st.session_state.fail_count >= 3:
+        st.error("🚫 密碼連續輸入錯誤 3 次，為保護財務隱私已暫時鎖定，請重新整理頁面後再試。")
+        st.stop()
+    pin_input = st.text_input("請輸入專屬通行密碼：", type="password")
+    if st.button("安全解鎖"):
+        if pin_input == APP_PIN:
+            st.session_state.unlocked = True
+            st.session_state.fail_count = 0
+            st.rerun()
+        else:
+            st.session_state.fail_count += 1
+            st.error(f"密碼錯誤（剩餘嘗試次數：{3 - st.session_state.fail_count} 次）")
+    st.stop()
+
+CATEGORY_MAP = {
+    "餐費": ["早餐", "午餐", "晚餐", "飲品", "下午茶", "水果", "零食", "菜", "肉", "海鮮", "水", "Milk", "蛋", "米", "咖啡膠囊", "HKTVMall", "Party", "其他"],
+    "日常家庭": ["日常用品", "幫傭費", "小孩用品", "家用", "管理費", "差餉", "清潔用品", "消毒用品", "口罩", "媽咪用品", "奶粉", "尿布", "家用電器", "傢俱", "房屋裝修", "房租", "搬家", "十一奉獻", "奉獻", "其他"],
+    "交通費": ["公共運輸", "計程車", "停車費", "校車", "高鐵", "租車", "都會票", "其他"],
+    "教育": ["鋼琴", "芭蕾舞", "J&J", "畫畫", "遊泳", "家教", "課外補習", "興趣班", "學費", "書", "考試", "其他"],
+    "繳費": ["房貸", "電費", "水費", "瓦斯費", "網路費", "電話費", "管理費", "差餉", "稅", "其他"],
+    "稅務保險與投資": ["提撥稅金", "玲保險", "張保險", "投資", "十一", "其他"],
+    "健康醫療": ["醫療", "藥", "健康用品", "按摩", "保險", "其他"],
+    "衣服美妝": ["衣服", "鞋", "包", "美容剪髮", "保養品", "化妝品", "貼身配件", "其他"],
+    "休閒娛樂": ["電影", "運動健行", "遊戲", "玩具", "展覽", "舞台劇", "美術用品", "運動用品", "其他"],
+    "電子數位": ["iCloud", "Amoze", "AppStore", "手機配件", "3C用品", "桌機筆電", "其他"],
+    "禮物": ["生日禮物", "過節禮物", "朋友禮物", "一般禮物", "慶祝聚餐", "紅包", "蛋糕", "情人禮物", "學生禮物", "其他"],
+    "書報文具": ["書", "文具", "鋼琴書", "報紙", "雜誌", "其他"],
+    "旅遊": ["機票", "住宿費", "遊玩費", "租車", "證件", "溜冰", "其他"],
+    "工作": ["工作花費", "其他"],
+    "汽機車": ["其他"],
+    "寵物": ["魚"],
+}
+
+if "unlocked" not in st.session_state:
+    st.session_state.unlocked = False
+
+if not st.session_state.unlocked:
+    st.title("🔒 私人家庭記帳本")
+    pin_input = st.text_input("請輸入 4 位數密碼：", type="password", max_chars=4)
+    if st.button("解鎖進入"):
+        if pin_input == APP_PIN:
+            st.session_state.unlocked = True
+            st.rerun()
+        else:
+            st.error("密碼錯誤，請重試")
+    st.stop()
+
+@st.cache_data(ttl=120)
+def fetch_cloud_data_v3():
+    headers = {"User-Agent": "Mozilla/5.0"}
+    res = requests.get(API_URL, headers=headers, allow_redirects=True, timeout=45)
+    try:
+        return res.json()
+    except Exception as e:
+        st.error(f"讀取異常 ({res.status_code})：{res.text[:200]}")
+        return {"logs": [], "years": {}}
+
+def parse_hk_date(val):
+    s = str(val)
+    if "T" in s and s.endswith("Z"):
+        dt = datetime.datetime.fromisoformat(s.replace("Z", "+00:00")) + datetime.timedelta(hours=8)
+        return dt.strftime("%Y-%m-%d")
+    return s[:10]
+
+def calc_expr(expr):
+    cleaned = str(expr).replace("×", "*").replace("÷", "/").strip()
+    if not re.match(r"^[0-9+\-*/().\s]+$", cleaned):
+        raise ValueError("格式不符")
+    return round(float(eval(cleaned)), 2)
+
+st.title("💰 我的家庭收支與記帳看板")
+tab1, tab2, tab3 = st.tabs(["📝 快速記一筆", "📊 月度收支總覽", "📋 歷史流水帳"])
+
+with tab1:
+    st.subheader("新增支出記錄")
+
+    # 若剛成功儲存一筆支出，自動清空表單欄位並顯示提示
+    if st.session_state.get("reset_tab1", False):
+        st.session_state["in_expr_key"] = ""
+        st.session_state["in_note_key"] = ""
+        st.session_state["in_main_key"] = list(CATEGORY_MAP.keys()).pop(0)
+        st.session_state["in_acc_key"] = "一般支出"
+        st.session_state["reset_tab1"] = False
+
+    if "last_saved_msg" in st.session_state and st.session_state["last_saved_msg"]:
+        st.success(st.session_state["last_saved_msg"])
+        st.session_state["last_saved_msg"] = ""
+
+    c1, c2 = st.columns(2)
+    with c1:
+        in_date = st.date_input("日期", value=datetime.date.today())
+        in_main = st.selectbox("主分類", list(CATEGORY_MAP.keys()), key="in_main_key")
+        in_sub = st.selectbox("子分類", CATEGORY_MAP[in_main], key="in_sub_key")
+    with c2:
+        in_expr = st.text_input("金額（支援 + - * / 算式）", placeholder="例如：48 或 35+18", key="in_expr_key")
+        in_note = st.text_input("備忘說明", placeholder="商家或補充備註", key="in_note_key")
+        in_acc = st.selectbox("付款方式", ["一般支出", "八達通 / Apple Pay", "現金", "信用卡"], key="in_acc_key")
+
+    if st.button("💾 儲存這筆支出", type="primary", use_container_width=True):
+        try:
+            amt = calc_expr(in_expr)
+            neg_amt = -abs(amt)
+            payload = {
+                "date": in_date.strftime("%Y-%m-%d"),
+                "account": in_acc,
+                "main_cat": in_main,
+                "sub_cat": in_sub,
+                "amount": neg_amt,
+                "note": in_note
+            }
+            r = requests.post(API_URL, json=payload, timeout=15)
+            if r.status_code == 200:
+                st.session_state["last_saved_msg"] = f"✅ 已成功記錄：{in_main} - {in_sub} ({neg_amt:,.2f} HKD)"
+                st.session_state["reset_tab1"] = True
+                st.cache_data.clear()
+                st.rerun()
+            else:
+                st.error("寫入失敗，請稍後再試")
+        except Exception as e:
+            st.warning(f"請檢查金額格式是否正確（{e}）")
+cloud_data = fetch_cloud_data_v3()
+logs_raw = cloud_data.get("logs", [])
+years_raw = cloud_data.get("years", {})
+
+with tab2:
+    st.subheader("📊 年度與月份收支結餘看板")
+
+    # 1. 預先整理「流水帳」的日期與金額（供 2019～2025 歷史自動統計使用）
+    df_all_logs = pd.DataFrame()
+    log_years = []
+    if len(logs_raw) > 1:
+        df_all_logs = pd.DataFrame(logs_raw[1:], columns=logs_raw[0])
+        df_all_logs["日期_str"] = df_all_logs["日期"].apply(parse_hk_date)
+        df_all_logs["年份"] = df_all_logs["日期_str"].str[:4]
+        df_all_logs["月份_num"] = pd.to_numeric(df_all_logs["日期_str"].str[5:7], errors="coerce")
+        df_all_logs["金額_num"] = pd.to_numeric(df_all_logs["金額"], errors="coerce").fillna(0.0)
+        log_years = [y for y in df_all_logs["年份"].dropna().unique() if str(y).isdigit() and len(str(y)) == 4]
+
+    # 合併「預算分頁年份」與「流水帳歷史年份」（例如 2026, 2025, 2024... 2019）
+    all_avail_years = sorted(list(set(list(years_raw.keys()) + log_years)), reverse=True)
+
+    if not all_avail_years:
+        st.info("目前尚無年度資料。")
+    else:
+        col_y, col_m = st.columns(2)
+        with col_y:
+            sel_year = st.selectbox("選擇年份：", all_avail_years, index=0)
+        months_zh = ["一月", "二月", "三月", "四月", "五月", "六月", "七月", "八月", "九月", "十月", "十一月", "十二月"]
+        cur_m_idx = min(datetime.date.today().month - 1, 11)
+        with col_m:
+            sel_month = st.selectbox("選擇月份：", months_zh, index=cur_m_idx)
+        sel_month_num = months_zh.index(sel_month) + 1
+
+                # 模式 A：有建立「年度預算分頁」（如 2026, 2027...）
+                # 模式 A：有建立「年度預算分頁」（如 2019~2027）
+        if sel_year in years_raw:
+            grid = years_raw[sel_year]
+            h_idx, col_idx = -1, -1
+            for r_i, row in enumerate(grid[:8]):
+                row_str = [str(c).strip() for c in row]
+                if sel_month in row_str:
+                    h_idx = r_i
+                    col_idx = row_str.index(sel_month)
+                    break
+
+            if col_idx > 0:
+                def to_num(val):
+                    try:
+                        return float(str(val).replace(",", "").strip())
+                    except Exception:
+                        return 0.0
+
+                inc1, mpf1, inc2, mpf2, tot_inc, tot_exp, remain = 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+                cat_items = []
+                non_cat_labels = {"收入類型", "收入 1", "公積金", "實際收入", "收入 2", "強積金", "總收入", "剩餘", "費用", "總費用"}
+
+                for r_i in range(h_idx + 1, len(grid)):
+                    row_cells = list(grid[r_i])
+                    if len(row_cells) <= col_idx:
+                        continue
+                    label = str(row_cells.pop(0)).strip()
+                    # pop(0) 後，原本的 col_idx 往前移 1 格變成 col_idx - 1
+                    val = to_num(row_cells.pop(col_idx - 1))
+
+                    if not label:
+                        continue
+                    if label == "收入 1": inc1 = val
+                    elif label == "公積金": mpf1 = val
+                    elif label == "收入 2": inc2 = val
+                    elif label == "強積金": mpf2 = val
+                    elif label == "總收入": tot_inc = val
+                    elif label == "剩餘": remain = val
+                    elif label == "總費用": tot_exp = val
+                    elif label not in non_cat_labels and val > 0:
+                        cat_items.append({"費用項目": label, "金額 (HKD)": val})
+
+                # 2026年1~10月用對照表合併為主分類；2019~2025 與 2026年11月起直接用「流水帳」按主分類即時加總
+                is_2026_manual = (int(sel_year) == 2026 and sel_month_num <= 10)
+                df_live = pd.DataFrame()
+
+                if is_2026_manual and cat_items:
+                    sub_to_main = {
+                        "飲食": "餐費", "交通費用": "交通費",
+                        "日常用品": "日常家庭", "幫傭費用": "日常家庭",
+                        "J&J": "教育", "鋼琴": "教育", "芭雷舞": "教育", "家教": "教育", "游泳": "教育", "畫畫": "教育",
+                        "房貸": "繳費", "電費": "繳費", "水費": "繳費", "煤氣費": "繳費", "網路費": "繳費", "電話費": "繳費", "管理費": "繳費", "差餉": "繳費",
+                        "提撥稅金": "稅務保險與投資", "玲保險": "稅務保險與投資", "張保險": "稅務保險與投資", "投資": "稅務保險與投資", "十一": "稅務保險與投資",
+                        "iCloud": "電子數位", "Amoze": "電子數位",
+                    }
+                    for m_cat, s_list in CATEGORY_MAP.items():
+                        sub_to_main[m_cat] = m_cat
+                        for s_cat in s_list:
+                            if s_cat != "其他":
+                                sub_to_main[s_cat] = m_cat
+
+                    main_totals = {}
+                    for item in cat_items:
+                        raw_name = item["費用項目"]
+                        mapped_main = sub_to_main.get(raw_name, "其他")
+                        main_totals[mapped_main] = main_totals.get(mapped_main, 0.0) + item["金額 (HKD)"]
+                    cat_items = [{"費用項目": k, "金額 (HKD)": round(v, 2)} for k, v in main_totals.items()]
+
+                elif not is_2026_manual and not df_all_logs.empty:
+                    df_live = df_all_logs[
+                        (df_all_logs["年份"] == sel_year) &
+                        (df_all_logs["月份_num"] == sel_month_num) &
+                        (df_all_logs["收支類型"].astype(str).str.strip() == "支出")
+                    ].copy()
+                    if not df_live.empty:
+                        df_live["支出正數"] = df_live["金額_num"].abs()
+                        grp_live = (
+                            df_live.groupby("主分類", as_index=False)["支出正數"]
+                            .sum()
+                            .rename(columns={"主分類": "費用項目", "支出正數": "金額 (HKD)"})
+                        )
+                        cat_items = grp_live.to_dict("records")
+                        tot_exp = float(df_live["支出正數"].sum())
+                        calc_tot_inc = (inc1 - mpf1) + (inc2 - mpf2)
+                        if calc_tot_inc > 0:
+                            tot_inc = calc_tot_inc
+                        remain = tot_inc - tot_exp
+
+                m1, m2, m3 = st.columns(3)
+                m1.metric("💰 本月總收入", f"${tot_inc:,.2f}")
+                m2.metric("💸 本月總費用", f"${tot_exp:,.2f}")
+                m3.metric("🏦 本月剩餘（淨儲蓄）", f"${remain:,.2f}")
+
+                if cat_items:
+                    df_cat = pd.DataFrame(cat_items).sort_values(by="金額 (HKD)", ascending=False).reset_index(drop=True)
+
+                    base = alt.Chart(df_cat).encode(
+                        x=alt.X("金額 (HKD):Q", title="金額 (HKD)"),
+                        y=alt.Y("費用項目:N", sort="-x", title="主分類")
+                    )
+                    bars = base.mark_bar(color="#2E86C1")
+                    labels = base.mark_text(align="left", baseline="middle", dx=5, fontSize=12).encode(
+                        text=alt.Text("金額 (HKD):Q", format=",.2f")
+                    )
+                    st.altair_chart((bars + labels).properties(height=max(260, len(df_cat) * 34)), use_container_width=True)
+
+                    st.dataframe(
+                        df_cat,
+                        use_container_width=True,
+                        hide_index=True,
+                        column_config={
+                            "金額 (HKD)": st.column_config.NumberColumn("金額 (HKD)", format="%,.2f")
+                        }
+                    )
+
+                    if not is_2026_manual and not df_live.empty:
+                        with st.expander("🔍 查看各主分類底下的「子分類」細項明細"):
+                            grp_sub = (
+                                df_live.groupby(["主分類", "子分類"], as_index=False)["支出正數"]
+                                .sum()
+                                .rename(columns={"支出正數": "金額 (HKD)"})
+                                .sort_values(by=["主分類", "金額 (HKD)"], ascending=[True, False])
+                            )
+                            st.dataframe(
+                                grp_sub,
+                                use_container_width=True,
+                                hide_index=True,
+                                column_config={
+                                    "金額 (HKD)": st.column_config.NumberColumn("金額 (HKD)", format="%,.2f")
+                                }
+                            )
+
+                with st.expander("✏️ 修改當月收入與公積金／強積金"):
+                    with st.form("income_form"):
+                        f_inc1 = st.number_input("收入 1", value=float(inc1), step=100.0)
+                        f_mpf1 = st.number_input("公積金", value=float(mpf1), step=10.0)
+                        f_inc2 = st.number_input("收入 2", value=float(inc2), step=100.0)
+                        f_mpf2 = st.number_input("強積金", value=float(mpf2), step=10.0)
+                        if st.form_submit_button("同步更新至 Google Sheets"):
+                            upd_payload = {
+                                "action": "update_income",
+                                "year": sel_year,
+                                "month_zh": sel_month,
+                                "values": {"收入 1": f_inc1, "公積金": f_mpf1, "收入 2": f_inc2, "強積金": f_mpf2}
+                            }
+                            requests.post(API_URL, json=upd_payload, timeout=15)
+                            st.success("✅ 已成功更新當月收入數據！")
+                            st.cache_data.clear()
+                            st.rerun()
+
+        # 模式 B：2019～2025 過往年份 ➔ 自動從「流水帳」即時彙整計算！
+        else:
+            st.caption(f"ℹ️ 此為系統自動從「流水帳」歷史記錄彙整的 {sel_year} 年 {sel_month} 統計數據")
+            df_m = df_all_logs[(df_all_logs["年份"] == sel_year) & (df_all_logs["月份_num"] == sel_month_num)]
+
+            if df_m.empty:
+                st.info(f"{sel_year} 年 {sel_month} 沒有流水帳記錄。")
+            else:
+                df_exp = df_m[df_m["收支類型"].astype(str).str.strip() == "支出"].copy()
+                df_inc = df_m[df_m["收支類型"].astype(str).str.strip() == "收入"].copy()
+
+                tot_exp_hist = abs(df_exp["金額_num"].sum())
+                tot_inc_hist = df_inc["金額_num"].sum()
+
+                if tot_inc_hist > 0:
+                    c1, c2, c3 = st.columns(3)
+                    c1.metric("💰 流水帳收入", f"${tot_inc_hist:,.2f}")
+                    c2.metric("💸 本月總支出", f"${tot_exp_hist:,.2f}")
+                    c3.metric("🏦 收支差額", f"${(tot_inc_hist - tot_exp_hist):,.2f}")
+                else:
+                    st.metric(f"💸 {sel_year} 年 {sel_month} 總支出", f"${tot_exp_hist:,.2f}")
+
+                if not df_exp.empty:
+                    df_exp["支出正數"] = df_exp["金額_num"].abs()
+                    grp = (
+                        df_exp.groupby("主分類", as_index=False)["支出正數"]
+                        .sum()
+                        .rename(columns={"主分類": "費用分類", "支出正數": "金額 (HKD)"})
+                        .sort_values(by="金額 (HKD)", ascending=False)
+                    )
+                    grp["佔比 (%)"] = (grp["金額 (HKD)"] / tot_exp_hist * 100).round(1)
+
+                    st.bar_chart(grp, x="費用分類", y="金額 (HKD)", horizontal=True)
+                    st.dataframe(grp, use_container_width=True, hide_index=True)
+
+                    with st.expander(f"🔍 查看 {sel_year} 年 {sel_month} 原始消費明細（共 {len(df_exp)} 筆）"):
+                        show_cols = [c for c in ["日期_str", "主分類", "子分類", "金額_num", "備忘"] if c in df_exp.columns]
+                        st.dataframe(
+                            df_exp[show_cols].rename(columns={"日期_str": "日期", "金額_num": "金額"}),
+                            use_container_width=True,
+                            hide_index=True
+                        )
+
+with tab3:
+    st.subheader("📋 歷史流水帳明細（2019 至今）")
+    if len(logs_raw) > 1:
+        df_logs = pd.DataFrame(logs_raw[1:], columns=logs_raw[0])
+        df_logs["日期"] = df_logs["日期"].apply(parse_hk_date)
+        kw = st.text_input("🔍 搜尋分類、子分類或備忘關鍵字：", placeholder="例如：餐費、八達通、淘寶、鋼琴")
+        if kw.strip():
+            mask = (
+                df_logs["主分類"].astype(str).str.contains(kw, case=False, na=False) |
+                df_logs["子分類"].astype(str).str.contains(kw, case=False, na=False) |
+                df_logs["備忘"].astype(str).str.contains(kw, case=False, na=False)
+            )
+            df_show = df_logs[mask]
+        else:
+            df_show = df_logs
+        st.write(f"共顯示 **{len(df_show)}** 筆記錄（最新排最前）：")
+        st.dataframe(df_show.iloc[::-1], use_container_width=True, hide_index=True)
