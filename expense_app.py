@@ -141,7 +141,7 @@ with tab1:
             st.divider()
             target_d_str = in_date.strftime("%Y-%m-%d")
             if not df_all_logs.empty:
-                df_all_logs["日期字串"] = df_all_logs["日期_dt"].dt.strftime("%Y-%m-%d")
+                df_all_logs["日期字串"] = df_all_logs["日期_parsed"].dt.strftime("%Y-%m-%d")
                 today_df = df_all_logs[
                     (df_all_logs["日期字串"] == target_d_str) &
                     (df_all_logs["收支類型"].astype(str).str.strip() == "支出")
@@ -391,7 +391,7 @@ with tab3:
     else:
         f1, f2 = st.columns(2)
         with f1:
-            df_all_logs["年月"] = df_all_logs["日期_dt"].dt.strftime("%Y-%m")
+            df_all_logs["年月"] = df_all_logs["日期_parsed"].dt.strftime("%Y-%m")
             ym_list = sorted(df_all_logs["年月"].dropna().unique().tolist(), reverse=True)
             options_ym = ym_list + ["全部月份"]
             sel_ym = st.selectbox("篩選月份", options_ym, index=0)
@@ -412,7 +412,7 @@ with tab3:
         if df_show.empty:
             st.warning("找不到符合條件的記帳紀錄。")
         else:
-            df_show["日期字串"] = df_show["日期_dt"].dt.strftime("%Y-%m-%d")
+            df_show["日期字串"] = df_show["日期_parsed"].dt.strftime("%Y-%m-%d")
             df_show = df_show.dropna(subset=["日期字串"]).sort_values(by="日期字串", ascending=False)
 
             weekday_map = ["週一", "週二", "週三", "週四", "週五", "週六", "週日"]
