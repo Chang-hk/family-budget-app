@@ -94,16 +94,6 @@ cloud_data = fetch_cloud_data_v4()
 logs_raw = cloud_data.get("logs", [])
 years_raw = cloud_data.get("years", {})
 
-if len(logs_raw) > 1:
-    header_row = logs_raw.pop(0)
-    df_all_logs = pd.DataFrame(logs_raw, columns=header_row)
-    df_all_logs["金額_num"] = pd.to_numeric(df_all_logs["金額"], errors="coerce").fillna(0.0)
-    df_all_logs["日期_parsed"] = pd.to_datetime(df_all_logs["日期"], errors="coerce")
-    df_all_logs["年份"] = df_all_logs["日期_parsed"].dt.year.fillna(0).astype(int).astype(str)
-    df_all_logs["月份_num"] = df_all_logs["日期_parsed"].dt.month.fillna(0).astype(int)
-else:
-    df_all_logs = pd.DataFrame()
-
 with tab1:
     st.subheader("新增支出記錄")
 
@@ -170,6 +160,8 @@ with tab1:
                         av = float(r.get("金額_num", 0.0))
                         st.write(f"• **{d_label}**（{mc}）：`{av:,.2f}`")
 
+if not df_all_logs.empty and "日期_str" in df_all_logs.columns:
+    df_all_logs["日期_parsed"] = pd.to_datetime(df_all_logs["日期_str"], errors="coerce")
 
 with tab2:
     st.subheader("📊 年度與月份收支結餘看板")
