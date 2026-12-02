@@ -93,8 +93,21 @@ tab1, tab2, tab3 = st.tabs(["📝 快速記一筆", "📊 月度收支總覽", "
 cloud_data = fetch_cloud_data_v4()
 logs_raw = cloud_data.get("logs", [])
 years_raw = cloud_data.get("years", {})
-if not df_all_logs.empty and "日期_str" in df_all_logs.columns:
+cloud_data = fetch_cloud_data_v4()
+logs_raw = cloud_data.get("logs", [])
+years_raw = cloud_data.get("years", {})
+
+if len(logs_raw) > 1:
+    logs_copy = list(logs_raw)
+    header_cols = logs_copy.pop(0)
+    df_all_logs = pd.DataFrame(logs_copy, columns=header_cols)
+    df_all_logs["日期_str"] = df_all_logs["日期"].apply(parse_hk_date)
     df_all_logs["日期_parsed"] = pd.to_datetime(df_all_logs["日期_str"], errors="coerce")
+    df_all_logs["金額_num"] = pd.to_numeric(df_all_logs["金額"], errors="coerce").fillna(0.0)
+    df_all_logs["年份"] = df_all_logs["日期_parsed"].dt.year.fillna(0).astype(int).astype(str)
+    df_all_logs["月份_num"] = df_all_logs["日期_parsed"].dt.month.fillna(0).astype(int)
+else:
+    df_all_logs = pd.DataFrame()
 
 with tab1:
     st.subheader("新增支出記錄")
