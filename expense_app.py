@@ -138,6 +138,24 @@ with tab1:
                 st.error("寫入失敗，請稍後再試")
         except Exception as e:
             st.warning(f"請檢查金額格式是否正確（{e}）")
+            st.divider()
+            target_d_str = in_date.strftime("%Y-%m-%d")
+            if not df_all_logs.empty:
+                df_all_logs["日期字串"] = df_all_logs["日期_dt"].dt.strftime("%Y-%m-%d")
+                today_df = df_all_logs[
+                    (df_all_logs["日期字串"] == target_d_str) &
+                    (df_all_logs["收支類型"].astype(str).str.strip() == "支出")
+                ]
+                if not today_df.empty:
+                    t_sum = today_df["金額_num"].sum()
+                    st.markdown(f"#### 📅 {target_d_str} 累計支出：`{t_sum:,.2f}` HKD")
+                    for _, r in today_df.iterrows():
+                        sc = str(r.get("子分類", "")).strip()
+                        mc = str(r.get("主分類", "")).strip()
+                        d_label = sc if (sc and sc != "其他") else mc
+                        av = float(r.get("金額_num", 0.0))
+                        st.write(f"• **{d_label}**（{mc}）：`{av:,.2f}`")
+
 cloud_data = fetch_cloud_data_v4()
 logs_raw = cloud_data.get("logs", [])
 years_raw = cloud_data.get("years", {})
@@ -367,19 +385,60 @@ with tab2:
                         )
 
 with tab3:
-    st.subheader("📋 歷史流水帳明細（2019 至今）")
-    if len(logs_raw) > 1:
-        df_logs = pd.DataFrame(logs_raw[1:], columns=logs_raw[0])
-        df_logs["日期"] = df_logs["日期"].apply(parse_hk_date)
-        kw = st.text_input("🔍 搜尋分類、子分類或備忘關鍵字：", placeholder="例如：餐費、八達通、淘寶、鋼琴")
+    st.subheader("📜 每日帳單明細（記帳日記 Pro 風格）")
+    if df_all_logs.empty:
+        st.info("目前尚無流水帳紀錄。")
+    else:
+        f1, f2 = st.columns(2)
+        with f1:
+            df_all_logs["年月"] = df_all_logs["日期_dt"].dt.strftime("%Y-%m")
+            ym_list = sorted(df_all_logs["年月"].dropna().unique().tolist(), reverse=True)
+            options_ym = ym_list + ["全部月份"]
+            sel_ym = st.selectbox("篩選月份", options_ym, index=0)
+        with f2:
+            kw = st.text_input("搜尋關鍵字（分類 / 備忘）", placeholder="例如：家教、清潔、茶餐廳")
+
+        df_show = df_all_logs.copy()
+        if sel_ym != "全部月份":
+            df_show = df_show[df_show["年月"] == sel_ym]
         if kw.strip():
-            mask = (
-                df_logs["主分類"].astype(str).str.contains(kw, case=False, na=False) |
-                df_logs["子分類"].astype(str).str.contains(kw, case=False, na=False) |
-                df_logs["備忘"].astype(str).str.contains(kw, case=False, na=False)
-            )
-            df_show = df_logs[mask]
+            k_str = kw.strip().lower()
+            df_show = df_show[
+                df_show["主分類"].astype(str).str.lower().str.contains(k_str) |
+                df_show["子分類"].astype(str).str.lower().str.contains(k_str) |
+                df_show["備忘"].astype(str).str.lower().str.contains(k_str)
+            ]
+
+        if df_show.empty:
+            st.warning("找不到符合條件的記帳紀錄。")
         else:
-            df_show = df_logs
-        st.write(f"共顯示 **{len(df_show)}** 筆記錄（最新排最前）：")
-        st.dataframe(df_show.iloc[::-1], use_container_width=True, hide_index=True)
+            df_show["日期字串"] = df_show["日期_dt"].dt.strftime("%Y-%m-%d")
+            df_show = df_show.dropna(subset=["日期字串"]).sort_values(by="日期字串", ascending=False)
+
+            weekday_map = ["週一", "週二", "週三", "週四", "週五", "週六", "週日"]
+            unique_dates = df_show["日期字串"].unique().tolist()[:100]
+
+            st.caption(f"共顯示 {len(unique_dates)} 天記帳紀錄（共 {len(df_show)} 筆明細）")
+
+            for idx, d_str in enumerate(unique_dates):
+                day_df = df_show[df_show["日期字串"] == d_str]
+                day_exp = day_df[day_df["收支類型"].astype(str).str.strip() == "支出"]["金額_num"].sum()
+                dt_obj = pd.to_datetime(d_str)
+                wk_str = weekday_map[dt_obj.weekday()]
+
+                header_title = f"📅 {d_str}（{wk_str}）　｜　當日總計：{day_exp:,.2f} HKD"
+                with st.expander(header_title, expanded=(idx < 5)):
+                    for _, r in day_df.iterrows():
+                        sc = str(r.get("子分類", "")).strip()
+                        mc = str(r.get("主分類", "")).strip()
+                        sub_name = sc if (sc and sc != "其他") else mc
+                        note_txt = str(r.get("備忘", "")).strip()
+                        amt_val = float(r.get("金額_num", 0.0))
+
+                        label_parts = [f"**{sub_name}**", f"`{mc}`"]
+                        if note_txt and note_txt != "nan":
+                            label_parts.append(f"· {note_txt}")
+
+                        c_left, c_right = st.columns([3, 1])
+                        c_left.markdown(" ".join(label_parts))
+                        c_right.markdown(f"<div style='text-align:right; font-weight:bold;'>{amt_val:,.2f}</div>", unsafe_allow_html=True)
