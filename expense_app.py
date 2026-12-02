@@ -90,6 +90,9 @@ def calc_expr(expr):
 st.title("💰 我的家庭收支與記帳看板")
 tab1, tab2, tab3 = st.tabs(["📝 快速記一筆", "📊 月度收支總覽", "📋 歷史流水帳"])
 
+if not df_all_logs.empty and "日期" in df_all_logs.columns:
+    df_all_logs["日期_parsed"] = pd.to_datetime(df_all_logs["日期"], errors="coerce")
+
 with tab1:
     st.subheader("新增支出記錄")
 
