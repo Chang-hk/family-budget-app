@@ -427,7 +427,7 @@ with tab3:
     else:
         f1, f2 = st.columns(2)
         with f1:
-            df_all_logs["年月"] = df_all_logs["日期_parsed"].dt.strftime("%Y-%m")
+            df_all_logs["年月"] = df_all_logs["日期_str"].astype(str).str.slice(0, 7)
             ym_list = sorted(df_all_logs["年月"].dropna().unique().tolist(), reverse=True)
             sel_ym = st.selectbox("篩選月份", ym_list + ["全部月份"], index=0)
         with f2:
