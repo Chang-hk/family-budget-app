@@ -19,6 +19,7 @@ if "fail_count" not in st.session_state:
 # 若網址帶有專屬金鑰（?auth=密碼），自動解鎖免手動輸入
 if st.query_params.get("auth") == APP_PIN:
     st.session_state.unlocked = True
+    st.query_params.clear()
 
 if not st.session_state.unlocked:
     st.title("🔒 私人家庭記帳本")
