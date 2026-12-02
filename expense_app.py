@@ -90,6 +90,9 @@ def calc_expr(expr):
 st.title("💰 我的家庭收支與記帳看板")
 tab1, tab2, tab3 = st.tabs(["📝 快速記一筆", "📊 月度收支總覽", "📋 歷史流水帳"])
 
+cloud_data = fetch_cloud_data_v4()
+logs_raw = cloud_data.get("logs", [])
+years_raw = cloud_data.get("years", {})
 if not df_all_logs.empty and "日期" in df_all_logs.columns:
     df_all_logs["日期_parsed"] = pd.to_datetime(df_all_logs["日期"], errors="coerce")
 
@@ -159,9 +162,6 @@ with tab1:
                         av = float(r.get("金額_num", 0.0))
                         st.write(f"• **{d_label}**（{mc}）：`{av:,.2f}`")
 
-cloud_data = fetch_cloud_data_v4()
-logs_raw = cloud_data.get("logs", [])
-years_raw = cloud_data.get("years", {})
 
 with tab2:
     st.subheader("📊 年度與月份收支結餘看板")
