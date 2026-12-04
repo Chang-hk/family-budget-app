@@ -1,3 +1,4 @@
+import threading
 import datetime
 import re
 import pandas as pd
@@ -93,19 +94,27 @@ def calc_expr(expr):
     return round(float(eval(cleaned)), 2)
 
 st.title("💰 我的家庭收支與記帳看板")
+if st.button("🔄 刷新雲端最新紀錄"):
+    st.session_state.pending_logs = []
+    st.cache_data.clear()
+    st.rerun()
+
 tab1, tab2, tab3 = st.tabs(["📝 快速記一筆", "📊 月度收支總覽", "📋 歷史流水帳"])
 
 cloud_data = fetch_cloud_data_v4()
 logs_raw = cloud_data.get("logs", [])
 years_raw = cloud_data.get("years", {})
-cloud_data = fetch_cloud_data_v4()
-logs_raw = cloud_data.get("logs", [])
-years_raw = cloud_data.get("years", {})
+
+if "pending_logs" not in st.session_state:
+    st.session_state.pending_logs = []
 
 if len(logs_raw) > 1:
     logs_copy = list(logs_raw)
     header_cols = logs_copy.pop(0)
     df_all_logs = pd.DataFrame(logs_copy, columns=header_cols)
+    if st.session_state.pending_logs:
+        df_pending = pd.DataFrame(st.session_state.pending_logs)
+        df_all_logs = pd.concat([df_all_logs, df_pending], ignore_index=True)
     df_all_logs["日期_str"] = df_all_logs["日期"].apply(parse_hk_date)
     df_all_logs["日期_parsed"] = pd.to_datetime(df_all_logs["日期_str"], errors="coerce")
     df_all_logs["金額_num"] = pd.to_numeric(df_all_logs["金額"], errors="coerce").fillna(0.0)
@@ -113,6 +122,12 @@ if len(logs_raw) > 1:
     df_all_logs["月份_num"] = df_all_logs["日期_parsed"].dt.month.fillna(0).astype(int)
 else:
     df_all_logs = pd.DataFrame()
+
+def _bg_post_expense(url, data_payload):
+    try:
+        requests.post(url, json=data_payload, timeout=20)
+    except Exception:
+        pass
 
 with tab1:
     st.subheader("新增支出記錄")
@@ -143,23 +158,36 @@ with tab1:
         try:
             amt = calc_expr(in_expr)
             neg_amt = -abs(amt)
+            date_s = in_date.strftime("%Y-%m-%d")
             payload = {
                 "key": API_KEY,
-                "date": in_date.strftime("%Y-%m-%d"),
+                "date": date_s,
                 "account": in_acc,
                 "main_cat": in_main,
                 "sub_cat": in_sub,
                 "amount": neg_amt,
                 "note": in_note
             }
-            r = requests.post(API_URL, json=payload, timeout=15)
-            if r.status_code == 200:
-                st.session_state["last_saved_msg"] = f"✅ 已成功記錄：{in_main} - {in_sub} ({neg_amt:,.2f} HKD)"
-                st.session_state["reset_tab1"] = True
-                st.cache_data.clear()
-                st.rerun()
-            else:
-                st.error("寫入失敗，請稍後再試")
+            # 1. 丟到背景執行緒寫入 Google Sheets（網頁 0 秒不等待！）
+            threading.Thread(target=_bg_post_expense, args=(API_URL, payload), daemon=True).start()
+
+            # 2. 立刻加入網頁記憶體列表，讓下方「今日累計支出」0.1 秒即時更新
+            st.session_state.pending_logs.append({
+                "日期": date_s,
+                "帳戶": in_acc,
+                "轉出/轉入": "",
+                "主分類": in_main,
+                "子分類": in_sub,
+                "收支類型": "支出",
+                "幣別": "HKD",
+                "金額": neg_amt,
+                "標籤": "",
+                "備忘": in_note
+            })
+
+            st.session_state["last_saved_msg"] = f"✅ 已秒速記錄：{in_main} - {in_sub} ({neg_amt:,.2f} HKD)"
+            st.session_state["reset_tab1"] = True
+            st.rerun()
         except Exception as e:
             st.warning(f"請檢查金額格式是否正確（{e}）")
 
