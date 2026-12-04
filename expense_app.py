@@ -6,7 +6,7 @@ import requests
 import streamlit as st
 import altair as alt
 
-st.set_page_config(page_title="我的家庭記帳本", page_icon="💰", layout="wide")
+st.set_page_config(page_title="記帳本", page_icon="💰", layout="wide")
 
 API_URL = st.secrets["API_URL"]
 APP_PIN = st.secrets["APP_PASSWORD"]
@@ -23,7 +23,7 @@ if st.query_params.get("auth") == APP_PIN:
     st.query_params.clear()
 
 if not st.session_state.unlocked:
-    st.title("🔒 私人家庭記帳本")
+    st.title("🔒 記帳本")
     if st.session_state.fail_count >= 3:
         st.error("🚫 密碼連續輸入錯誤 3 次，為保護財務隱私已暫時鎖定，請重新整理頁面後再試。")
         st.stop()
@@ -93,7 +93,7 @@ def calc_expr(expr):
         raise ValueError("格式不符")
     return round(float(eval(cleaned)), 2)
 
-st.title("💰 我的家庭收支與記帳看板")
+st.title("💰 記帳本")
 if st.button("🔄 刷新雲端最新紀錄"):
     st.session_state.pending_logs = []
     st.cache_data.clear()
