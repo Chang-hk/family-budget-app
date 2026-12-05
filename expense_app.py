@@ -240,8 +240,8 @@ with tab2:
     df_all_logs = pd.DataFrame()
     log_years = []
     if len(logs_raw) > 1:
+        cols_t2 = list(logs_raw[0]) + (["row_num"] if len(logs_raw[1]) > len(logs_raw[0]) else [])
         df_all_logs = pd.DataFrame(logs_raw[1:], columns=cols_t2)
-        cols_t2 = list(logs_raw[0]) + (["row_num"] if len(logs_raw[1]) > len(logs_raw[0]) else []
         df_all_logs["日期_str"] = df_all_logs["日期"].apply(parse_hk_date)
         df_all_logs["年份"] = df_all_logs["日期_str"].str[:4]
         df_all_logs["月份_num"] = pd.to_numeric(df_all_logs["日期_str"].str[5:7], errors="coerce")
