@@ -500,7 +500,6 @@ with tab2:
 
         # 模式 B：2019～2025 過往年份 ➔ 自動從「流水帳」即時彙整計算！
         else:
-            st.caption(f"ℹ️ 此為系統自動從「流水帳」歷史記錄彙整的 {sel_year} 年 {sel_month} 統計數據")
             df_m = df_all_logs[(df_all_logs["年份"] == sel_year) & (df_all_logs["月份_num"] == sel_month_num)]
 
             if df_m.empty:
