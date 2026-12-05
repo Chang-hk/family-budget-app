@@ -571,9 +571,11 @@ with tab3:
                         with c_r:
                             st.write(f"`{float(r['金額_num']):,.2f}`")
                         with c_btn:
-                            r_num_val = int(r.get("row_num", 0))
-                            if r_num_val > 1:
-                                if st.button("✏️", key=f"ed_btn_{r_num_val}_{r_idx}", help="編輯或刪除此筆紀錄"):
-                                    st.session_state["edit_target"] = r.to_dict()
-                                    st.rerun()
+                            r_num_val = int(r.get("row_num", 0)) if pd.notna(r.get("row_num")) else 0
+                            if st.button("✏️", key=f"ed_btn_{r_num_val}_{r_idx}", help="編輯或刪除此筆紀錄"):
+                                row_dict = r.to_dict()
+                                if r_num_val <= 1:
+                                    row_dict["row_num"] = int(r_idx) + 2
+                                st.session_state["edit_target"] = row_dict
+                                st.rerun()
 
