@@ -453,6 +453,7 @@ with tab2:
                     )
                     st.altair_chart((bars + labels).properties(height=max(260, len(df_cat) * 34)), use_container_width=True)
 
+                    st.dataframe(
                         df_cat,
                         use_container_width=True,
                         hide_index=True,
