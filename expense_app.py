@@ -463,6 +463,9 @@ with tab3:
     if df_all_logs.empty:
         st.info("目前尚無流水帳紀錄。")
     else:
+    if "row_num" not in df_all_logs.columns:
+        df_all_logs["row_num"] = range(2, len(df_all_logs) + 2)
+
         # 編輯 / 刪除面板（當點選下方任一筆紀錄的 ✏️ 按鈕時自動展開！）
         if "edit_target" in st.session_state and st.session_state["edit_target"] is not None:
             et = st.session_state["edit_target"]
@@ -565,7 +568,7 @@ with tab3:
                         sub_n = sc if (sc and sc != "其他") else mc
                         nt = str(r.get("備忘", "")).strip()
                         nt_s = f" · {nt}" if nt and nt != "nan" else ""
-                        c_l, c_r, c_btn = st.columns([6, 2, 1])
+                        c_l, c_r, c_btn = st.columns([5, 2, 1.5])
                         with c_l:
                             st.write(f"**{sub_n}**（{mc}）{nt_s}")
                         with c_r:
