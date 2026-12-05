@@ -411,6 +411,11 @@ with tab2:
                         main_totals[mapped_main] = main_totals.get(mapped_main, 0.0) + item["金額 (HKD)"]
                     cat_items = [{"費用項目": k, "金額 (HKD)": round(v, 2)} for k, v in main_totals.items()]
 
+                    calc_tot_inc = (inc1 - mpf1) + (inc2 - mpf2)
+                    if calc_tot_inc > 0:
+                        tot_inc = calc_tot_inc
+                    remain = tot_inc - tot_exp
+
                 elif not is_2026_manual and not df_all_logs.empty:
                     df_live = df_all_logs[
                         (df_all_logs["年份"] == sel_year) &
