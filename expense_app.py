@@ -463,8 +463,8 @@ with tab3:
     if df_all_logs.empty:
         st.info("目前尚無流水帳紀錄。")
     else:
-    if "row_num" not in df_all_logs.columns:
-        df_all_logs["row_num"] = range(2, len(df_all_logs) + 2)
+        if "row_num" not in df_all_logs.columns:
+            df_all_logs["row_num"] = range(2, len(df_all_logs) + 2)
 
         # 編輯 / 刪除面板（當點選下方任一筆紀錄的 ✏️ 按鈕時自動展開！）
         if "edit_target" in st.session_state and st.session_state["edit_target"] is not None:
