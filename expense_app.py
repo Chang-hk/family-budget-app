@@ -110,8 +110,12 @@ if "pending_logs" not in st.session_state:
 
 if len(logs_raw) > 1:
     logs_copy = list(logs_raw)
-    header_cols = logs_copy.pop(0)
+    header_cols = list(logs_copy.pop(0))
+    if len(logs_copy) > 0 and len(logs_copy[0]) > len(header_cols):
+        header_cols = header_cols + ["row_num"]
     df_all_logs = pd.DataFrame(logs_copy, columns=header_cols)
+    if "row_num" not in df_all_logs.columns:
+        df_all_logs["row_num"] = range(2, len(df_all_logs) + 2)
     if st.session_state.pending_logs:
         df_pending = pd.DataFrame(st.session_state.pending_logs)
         df_all_logs = pd.concat([df_all_logs, df_pending], ignore_index=True)
@@ -236,7 +240,8 @@ with tab2:
     df_all_logs = pd.DataFrame()
     log_years = []
     if len(logs_raw) > 1:
-        df_all_logs = pd.DataFrame(logs_raw[1:], columns=logs_raw[0])
+        df_all_logs = pd.DataFrame(logs_raw[1:], columns=cols_t2)
+        cols_t2 = list(logs_raw[0]) + (["row_num"] if len(logs_raw[1]) > len(logs_raw[0]) else []
         df_all_logs["日期_str"] = df_all_logs["日期"].apply(parse_hk_date)
         df_all_logs["年份"] = df_all_logs["日期_str"].str[:4]
         df_all_logs["月份_num"] = pd.to_numeric(df_all_logs["日期_str"].str[5:7], errors="coerce")
@@ -454,10 +459,72 @@ with tab2:
                         )
 
 with tab3:
-    st.subheader("📜 每日帳單明細 ")
+    st.subheader("📜 每日帳單明細")
     if df_all_logs.empty:
         st.info("目前尚無流水帳紀錄。")
     else:
+        # 編輯 / 刪除面板（當點選下方任一筆紀錄的 ✏️ 按鈕時自動展開！）
+        if "edit_target" in st.session_state and st.session_state["edit_target"] is not None:
+            et = st.session_state["edit_target"]
+            with st.container(border=True):
+                st.markdown(f"#### ✏️ 編輯紀錄（試算表第 `{et['row_num']}` 列）")
+                ec1, ec2 = st.columns(2)
+                with ec1:
+                    try:
+                        init_d = datetime.date.fromisoformat(str(et["日期_str"])[:10])
+                    except Exception:
+                        init_d = datetime.date.today()
+                    e_date = st.date_input("日期", value=init_d, key="ed_date")
+                    m_keys = list(CATEGORY_MAP.keys())
+                    m_idx = m_keys.index(et["主分類"]) if et["主分類"] in m_keys else 0
+                    e_main = st.selectbox("主分類", m_keys, index=m_idx, key="ed_main")
+                    s_list = CATEGORY_MAP[e_main]
+                    s_idx = s_list.index(et["子分類"]) if et["子分類"] in s_list else 0
+                    e_sub = st.selectbox("子分類", s_list, index=s_idx, key="ed_sub")
+                with ec2:
+                    raw_amt = float(et["金額_num"])
+                    e_is_inc = st.checkbox("這筆是收入（正數）", value=(raw_amt >= 0), key="ed_inc")
+                    e_amt = st.number_input("金額 (HKD)", value=abs(raw_amt), min_value=0.0, step=1.0, key="ed_amt")
+                    e_note = st.text_input("備忘說明", value=str(et.get("備忘", "")).replace("nan", ""), key="ed_note")
+                    acc_list = ["一般支出", "八達通 / Apple Pay", "現金", "信用卡"]
+                    acc_idx = acc_list.index(et["帳戶"]) if et.get("帳戶") in acc_list else 0
+                    e_acc = st.selectbox("付款方式", acc_list, index=acc_idx, key="ed_acc")
+
+                b1, b2, b3 = st.columns(3)
+                with b1:
+                    if st.button("💾 儲存修改", type="primary", use_container_width=True):
+                        final_e_amt = abs(e_amt) if e_is_inc else -abs(e_amt)
+                        edit_payload = {
+                            "action": "edit",
+                            "key": API_KEY,
+                            "row_num": int(et["row_num"]),
+                            "date": e_date.strftime("%Y-%m-%d"),
+                            "account": e_acc,
+                            "main_cat": e_main,
+                            "sub_cat": e_sub,
+                            "amount": final_e_amt,
+                            "note": e_note
+                        }
+                        requests.post(API_URL, json=edit_payload, timeout=15)
+                        st.session_state["edit_target"] = None
+                        st.cache_data.clear()
+                        st.rerun()
+                with b2:
+                    if st.button("🗑️ 刪除此筆紀錄", use_container_width=True):
+                        del_payload = {
+                            "action": "delete",
+                            "key": API_KEY,
+                            "row_num": int(et["row_num"])
+                        }
+                        requests.post(API_URL, json=del_payload, timeout=15)
+                        st.session_state["edit_target"] = None
+                        st.cache_data.clear()
+                        st.rerun()
+                with b3:
+                    if st.button("✖️ 取消", use_container_width=True):
+                        st.session_state["edit_target"] = None
+                        st.rerun()
+
         f1, f2 = st.columns(2)
         with f1:
             df_all_logs["年月"] = df_all_logs["日期_str"].astype(str).str.slice(0, 7)
@@ -492,12 +559,21 @@ with tab3:
                 day_exp = day_df[day_df["收支類型"].astype(str).str.strip() == "支出"]["金額_num"].sum()
                 wk_s = wk_map[pd.to_datetime(d_str).weekday()]
                 with st.expander(f"📅 {d_str}（{wk_s}）　｜　當日總計：{day_exp:,.2f} HKD", expanded=(idx < 5)):
-                    for _, r in day_df.iterrows():
+                    for r_idx, r in day_df.iterrows():
                         sc = str(r.get("子分類", "")).strip()
                         mc = str(r.get("主分類", "")).strip()
                         sub_n = sc if (sc and sc != "其他") else mc
                         nt = str(r.get("備忘", "")).strip()
                         nt_s = f" · {nt}" if nt and nt != "nan" else ""
-                        c_l, c_r = st.columns([3, 1])
-                        c_l.markdown(f"**{sub_n}** `{mc}`{nt_s}")
-                        c_r.markdown(f"<div style='text-align:right; font-weight:bold;'>{float(r['金額_num']):,.2f}</div>", unsafe_allow_html=True)
+                        c_l, c_r, c_btn = st.columns([6, 2, 1])
+                        with c_l:
+                            st.write(f"**{sub_n}**（{mc}）{nt_s}")
+                        with c_r:
+                            st.write(f"`{float(r['金額_num']):,.2f}`")
+                        with c_btn:
+                            r_num_val = int(r.get("row_num", 0))
+                            if r_num_val > 1:
+                                if st.button("✏️", key=f"ed_btn_{r_num_val}_{r_idx}", help="編輯或刪除此筆紀錄"):
+                                    st.session_state["edit_target"] = r.to_dict()
+                                    st.rerun()
+
