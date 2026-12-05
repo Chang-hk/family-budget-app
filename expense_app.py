@@ -441,16 +441,18 @@ with tab2:
 
                     base = alt.Chart(df_cat).encode(
                         x=alt.X("金額 (HKD):Q", title="金額 (HKD)"),
-                        y=alt.Y("費用項目:N", sort=df_cat["費用項目"].tolist(), title="主分類")
+                        y=alt.Y(
+                            "費用項目:N",
+                            sort=alt.EncodingSortField(field="金額 (HKD)", op="sum", order="descending"),
+                            title="主分類"
+                        )
                     )
-
                     bars = base.mark_bar(color="#2E86C1")
                     labels = base.mark_text(align="left", baseline="middle", dx=5, fontSize=12).encode(
                         text=alt.Text("金額 (HKD):Q", format=",.2f")
                     )
                     st.altair_chart((bars + labels).properties(height=max(260, len(df_cat) * 34)), use_container_width=True)
 
-                    st.dataframe(
                         df_cat,
                         use_container_width=True,
                         hide_index=True,
@@ -527,7 +529,20 @@ with tab2:
                     )
                     grp["佔比 (%)"] = (grp["金額 (HKD)"] / tot_exp_hist * 100).round(1)
 
-                    st.bar_chart(grp, x="費用分類", y="金額 (HKD)", horizontal=True)
+                    base_hist = alt.Chart(grp).encode(
+                        x=alt.X("金額 (HKD):Q", title="金額 (HKD)"),
+                        y=alt.Y(
+                            "費用分類:N",
+                            sort=alt.EncodingSortField(field="金額 (HKD)", op="sum", order="descending"),
+                            title="主分類"
+                        )
+                    )
+                    bars_h = base_hist.mark_bar(color="#2E86C1")
+                    labels_h = base_hist.mark_text(align="left", baseline="middle", dx=5, fontSize=12).encode(
+                        text=alt.Text("金額 (HKD):Q", format=",.2f")
+                    )
+                    st.altair_chart((bars_h + labels_h).properties(height=max(260, len(grp) * 34)), use_container_width=True)
+
                     st.dataframe(grp, use_container_width=True, hide_index=True)
 
                     with st.expander(f"🔍 查看 {sel_year} 年 {sel_month} 原始消費明細（共 {len(df_exp)} 筆）"):
