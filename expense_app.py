@@ -202,7 +202,7 @@ with tab1:
             (df_all_logs["日期_str"] == target_d_str) &
             (df_all_logs["收支類型"].astype(str).str.strip() == "支出")
         ]
-                if not today_df.empty:
+        if not today_df.empty:
             if "row_num" not in df_all_logs.columns:
                 df_all_logs["row_num"] = range(2, len(df_all_logs) + 2)
             t_sum = today_df["金額_num"].sum()
