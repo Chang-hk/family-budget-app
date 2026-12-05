@@ -202,15 +202,94 @@ with tab1:
             (df_all_logs["日期_str"] == target_d_str) &
             (df_all_logs["收支類型"].astype(str).str.strip() == "支出")
         ]
-        if not today_df.empty:
+                if not today_df.empty:
+            if "row_num" not in df_all_logs.columns:
+                df_all_logs["row_num"] = range(2, len(df_all_logs) + 2)
             t_sum = today_df["金額_num"].sum()
             st.markdown(f"#### 📅 {target_d_str} 累計支出：`{t_sum:,.2f}` HKD")
-            for _, r in today_df.iterrows():
+
+            # 第一頁專屬編輯 / 刪除展開框
+            if st.session_state.get("edit_target_t1") is not None:
+                et1 = st.session_state["edit_target_t1"]
+                with st.container(border=True):
+                    st.markdown(f"##### ✏️ 編輯紀錄（試算表第 `{et1['row_num']}` 列）")
+                    e1_c1, e1_c2 = st.columns(2)
+                    with e1_c1:
+                        try:
+                            init_d1 = datetime.date.fromisoformat(str(et1["日期_str"])[:10])
+                        except Exception:
+                            init_d1 = datetime.date.today()
+                        e1_date = st.date_input("日期", value=init_d1, key="ed1_date")
+                        m_keys1 = list(CATEGORY_MAP.keys())
+                        m_idx1 = m_keys1.index(et1["主分類"]) if et1["主分類"] in m_keys1 else 0
+                        e1_main = st.selectbox("主分類", m_keys1, index=m_idx1, key="ed1_main")
+                        s_list1 = CATEGORY_MAP[e1_main]
+                        s_idx1 = s_list1.index(et1["子分類"]) if et1["子分類"] in s_list1 else 0
+                        e1_sub = st.selectbox("子分類", s_list1, index=s_idx1, key="ed1_sub")
+                    with e1_c2:
+                        raw_amt1 = float(et1["金額_num"])
+                        e1_amt = st.number_input("金額 (HKD)", value=abs(raw_amt1), min_value=0.0, step=1.0, key="ed1_amt")
+                        e1_note = st.text_input("備忘說明", value=str(et1.get("備忘", "")).replace("nan", ""), key="ed1_note")
+                        acc_list1 = ["一般支出", "八達通 / Apple Pay", "現金", "信用卡"]
+                        acc_idx1 = acc_list1.index(et1["帳戶"]) if et1.get("帳戶") in acc_list1 else 0
+                        e1_acc = st.selectbox("付款方式", acc_list1, index=acc_idx1, key="ed1_acc")
+
+                    b1_1, b1_2, b1_3 = st.columns(3)
+                    with b1_1:
+                        if st.button("💾 儲存修改", type="primary", use_container_width=True, key="ed1_save"):
+                            edit_payload1 = {
+                                "action": "edit",
+                                "key": API_KEY,
+                                "row_num": int(et1["row_num"]),
+                                "date": e1_date.strftime("%Y-%m-%d"),
+                                "account": e1_acc,
+                                "main_cat": e1_main,
+                                "sub_cat": e1_sub,
+                                "amount": -abs(e1_amt),
+                                "note": e1_note
+                            }
+                            requests.post(API_URL, json=edit_payload1, timeout=15)
+                            st.session_state["edit_target_t1"] = None
+                            st.session_state.pending_logs = []
+                            st.cache_data.clear()
+                            st.rerun()
+                    with b1_2:
+                        if st.button("🗑️ 刪除此筆", use_container_width=True, key="ed1_del"):
+                            del_payload1 = {
+                                "action": "delete",
+                                "key": API_KEY,
+                                "row_num": int(et1["row_num"])
+                            }
+                            requests.post(API_URL, json=del_payload1, timeout=15)
+                            st.session_state["edit_target_t1"] = None
+                            st.session_state.pending_logs = []
+                            st.cache_data.clear()
+                            st.rerun()
+                    with b1_3:
+                        if st.button("✖️ 取消", use_container_width=True, key="ed1_cancel"):
+                            st.session_state["edit_target_t1"] = None
+                            st.rerun()
+
+            for r1_idx, r in today_df.iterrows():
                 sc = str(r.get("子分類", "")).strip()
                 mc = str(r.get("主分類", "")).strip()
                 d_label = sc if (sc and sc != "其他") else mc
+                nt = str(r.get("備忘", "")).strip()
+                nt_s = f" · {nt}" if nt and nt != "nan" else ""
                 av = float(r.get("金額_num", 0.0))
-                st.write(f"• **{d_label}**（{mc}）：`{av:,.2f}`")
+                t1_cl, t1_cr, t1_cb = st.columns([5, 2, 1.5])
+                with t1_cl:
+                    st.write(f"• **{d_label}**（{mc}）{nt_s}")
+                with t1_cr:
+                    st.write(f"`{av:,.2f}`")
+                with t1_cb:
+                    rn1 = int(r.get("row_num", 0)) if pd.notna(r.get("row_num")) else 0
+                    if st.button("✏️", key=f"ed1_btn_{rn1}_{r1_idx}", help="編輯或刪除此筆紀錄"):
+                        rd1 = r.to_dict()
+                        if rn1 <= 1:
+                            rd1["row_num"] = int(r1_idx) + 2
+                        st.session_state["edit_target_t1"] = rd1
+                        st.rerun()
 
     with st.expander("🔍 快速搜尋歷史項目或金額"):
         q_tab1 = st.text_input("輸入分類、備忘或金額數字", placeholder="例如：家教、420、下午茶", key="q_t1")
@@ -362,8 +441,9 @@ with tab2:
 
                     base = alt.Chart(df_cat).encode(
                         x=alt.X("金額 (HKD):Q", title="金額 (HKD)"),
-                        y=alt.Y("費用項目:N", sort="-x", title="主分類")
+                        y=alt.Y("費用項目:N", sort=df_cat["費用項目"].tolist(), title="主分類")
                     )
+
                     bars = base.mark_bar(color="#2E86C1")
                     labels = base.mark_text(align="left", baseline="middle", dx=5, fontSize=12).encode(
                         text=alt.Text("金額 (HKD):Q", format=",.2f")
