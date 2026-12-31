@@ -459,21 +459,67 @@ with tab2:
                     )
 
                     if not df_live.empty:
-                        with st.expander("🔍 查看各主分類底下的「子分類」細項明細"):
+                        st.divider()
+                        st.markdown("#### 🔍 點選主分類，查看次分類費用構成")
+                        main_cat_options = df_cat["費用項目"].tolist()
+                        sel_drill_cat = st.selectbox(
+                            "選擇要檢視細項的主分類：",
+                            main_cat_options,
+                            index=0,
+                            key="drill_main_cat"
+                        )
+
+                        df_sub_filtered = df_live[df_live["主分類"] == sel_drill_cat].copy()
+                        if not df_sub_filtered.empty:
+                            sub_total = float(df_sub_filtered["支出正數"].sum())
                             grp_sub = (
-                                df_live.groupby(["主分類", "子分類"], as_index=False)["支出正數"]
+                                df_sub_filtered.groupby("子分類", as_index=False)["支出正數"]
                                 .sum()
                                 .rename(columns={"支出正數": "金額 (HKD)"})
-                                .sort_values(by=["主分類", "金額 (HKD)"], ascending=[True, False])
+                                .sort_values(by="金額 (HKD)", ascending=False)
+                                .reset_index(drop=True)
                             )
+                            grp_sub["佔該類比例 (%)"] = (grp_sub["金額 (HKD)"] / sub_total * 100).round(1)
+
+                            # 繪製該主分類底下的「次分類」橫向長條圖
+                            sub_base = alt.Chart(grp_sub).encode(
+                                x=alt.X("金額 (HKD):Q", title="金額 (HKD)"),
+                                y=alt.Y(
+                                    "子分類:N",
+                                    sort=alt.EncodingSortField(field="金額 (HKD)", op="sum", order="descending"),
+                                    title=f"{sel_drill_cat} - 次分類"
+                                )
+                            )
+                            sub_bars = sub_base.mark_bar(color="#16A085")
+                            sub_labels = sub_base.mark_text(align="left", baseline="middle", dx=5, fontSize=12).encode(
+                                text=alt.Text("金額 (HKD):Q", format=",.2f")
+                            )
+                            st.altair_chart((sub_bars + sub_labels).properties(height=max(180, len(grp_sub) * 32)), use_container_width=True)
+
                             st.dataframe(
                                 grp_sub,
                                 use_container_width=True,
                                 hide_index=True,
                                 column_config={
-                                    "金額 (HKD)": st.column_config.NumberColumn("金額 (HKD)", format="%,.2f")
+                                    "金額 (HKD)": st.column_config.NumberColumn("金額 (HKD)", format="%,.2f"),
+                                    "佔該類比例 (%)": st.column_config.NumberColumn("佔該類比例 (%)", format="%.1f%%")
                                 }
                             )
+
+                            # 額外提供該主分類當月所有原始消費明細
+                            with st.expander(f"📄 查看「{sel_drill_cat}」當月所有逐筆明細（共 {len(df_sub_filtered)} 筆）"):
+                                show_sub_cols = [c for c in ["日期_str", "子分類", "支出正數", "帳戶", "備忘"] if c in df_sub_filtered.columns]
+                                st.dataframe(
+                                    df_sub_filtered[show_sub_cols]
+                                    .sort_values(by="日期_str", ascending=False)
+                                    .rename(columns={"日期_str": "日期", "支出正數": "金額 (HKD)", "帳戶": "付款方式"}),
+                                    use_container_width=True,
+                                    hide_index=True,
+                                    column_config={
+                                        "金額 (HKD)": st.column_config.NumberColumn("金額 (HKD)", format="%,.2f")
+                                    }
+                                )
+
 
                 with st.expander("✏️ 修改當月收入（同步至年度總表）"):
                     with st.form("income_form"):
