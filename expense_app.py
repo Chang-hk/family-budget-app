@@ -342,6 +342,8 @@ with tab2:
         cur_m_idx = min(datetime.date.today().month - 1, 11)
         with col_m:
             sel_month = st.selectbox("選擇月份：", months_zh, index=cur_m_idx)
+        sel_month_num = months_zh.index(sel_month) + 1
+
 
         # 模式 A：有建立「年度預算分頁」（如 2023~2027）
         if sel_year in years_raw:
