@@ -342,12 +342,11 @@ with tab2:
             sel_month = st.selectbox("選擇月份：", months_zh, index=cur_m_idx)
         sel_month_num = months_zh.index(sel_month) + 1
 
-                # 模式 A：有建立「年度預算分頁」（如 2026, 2027...）
-                # 模式 A：有建立「年度預算分頁」（如 2019~2027）
+        # 模式 A：有建立「年度預算分頁」（如 2023~2027）
         if sel_year in years_raw:
             grid = years_raw[sel_year]
             h_idx, col_idx = -1, -1
-            for r_i, row in enumerate(grid[:8]):
+            for r_i, row in enumerate(grid[:12]):
                 row_str = [str(c).strip() for c in row]
                 if sel_month in row_str:
                     h_idx = r_i
@@ -361,21 +360,33 @@ with tab2:
                     except Exception:
                         return 0.0
 
-                inc1, mpf1, inc2, mpf2, tot_inc, tot_exp, remain = 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+                sal_inc, oth_inc, inc1, mpf1, inc2, mpf2, tot_inc, tot_exp, remain = 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+                is_new_sheet_layout = False
                 cat_items = []
-                non_cat_labels = {"收入類型", "收入 1", "公積金", "實際收入", "收入 2", "強積金", "總收入", "剩餘", "費用", "總費用"}
+                non_cat_labels = {
+                    "收入類型", "【收入明細】", "薪水獎金", "其他收入", "收入 1", "公積金", "實際收入",
+                    "收入 2", "強積金", "總收入", "本月結餘", "剩餘", "費用", "總費用", "帳目差異檢查"
+                }
 
                 for r_i in range(h_idx + 1, len(grid)):
                     row_cells = list(grid[r_i])
                     if len(row_cells) <= col_idx:
                         continue
                     label = str(row_cells.pop(0)).strip()
-                    # pop(0) 後，原本的 col_idx 往前移 1 格變成 col_idx - 1
                     val = to_num(row_cells.pop(col_idx - 1))
 
-                    if not label:
+                    if not label or label.startswith("【"):
                         continue
-                    if label == "收入 1": inc1 = val
+                    if label == "薪水獎金":
+                        sal_inc = val
+                        is_new_sheet_layout = True
+                    elif label == "其他收入":
+                        oth_inc = val
+                        is_new_sheet_layout = True
+                    elif label == "本月結餘":
+                        remain = val
+                        is_new_sheet_layout = True
+                    elif label == "收入 1": inc1 = val
                     elif label == "公積金": mpf1 = val
                     elif label == "收入 2": inc2 = val
                     elif label == "強積金": mpf2 = val
@@ -385,38 +396,9 @@ with tab2:
                     elif label not in non_cat_labels and val > 0:
                         cat_items.append({"費用項目": label, "金額 (HKD)": val})
 
-                # 2026年1~10月用對照表合併為主分類；2019~2025 與 2026年11月起直接用「流水帳」按主分類即時加總
-                is_2026_manual = (int(sel_year) == 2026 and sel_month_num <= 10)
+                # 從「流水帳」按主分類即時加總該月支出明細
                 df_live = pd.DataFrame()
-
-                if is_2026_manual and cat_items:
-                    sub_to_main = {
-                        "飲食": "餐費", "交通費用": "交通費",
-                        "日常用品": "日常家庭", "幫傭費用": "日常家庭",
-                        "J&J": "教育", "鋼琴": "教育", "芭雷舞": "教育", "家教": "教育", "游泳": "教育", "畫畫": "教育",
-                        "房貸": "繳費", "電費": "繳費", "水費": "繳費", "煤氣費": "繳費", "網路費": "繳費", "電話費": "繳費", "管理費": "繳費", "差餉": "繳費",
-                        "提撥稅金": "稅務保險與投資", "玲保險": "稅務保險與投資", "張保險": "稅務保險與投資", "投資": "稅務保險與投資", "十一": "稅務保險與投資",
-                        "iCloud": "電子數位", "Amoze": "電子數位",
-                    }
-                    for m_cat, s_list in CATEGORY_MAP.items():
-                        sub_to_main[m_cat] = m_cat
-                        for s_cat in s_list:
-                            if s_cat != "其他":
-                                sub_to_main[s_cat] = m_cat
-
-                    main_totals = {}
-                    for item in cat_items:
-                        raw_name = item["費用項目"]
-                        mapped_main = sub_to_main.get(raw_name, "其他")
-                        main_totals[mapped_main] = main_totals.get(mapped_main, 0.0) + item["金額 (HKD)"]
-                    cat_items = [{"費用項目": k, "金額 (HKD)": round(v, 2)} for k, v in main_totals.items()]
-
-                    calc_tot_inc = (inc1 - mpf1) + (inc2 - mpf2)
-                    if calc_tot_inc > 0:
-                        tot_inc = calc_tot_inc
-                    remain = tot_inc - tot_exp
-
-                elif not is_2026_manual and not df_all_logs.empty:
+                if not df_all_logs.empty:
                     df_live = df_all_logs[
                         (df_all_logs["年份"] == sel_year) &
                         (df_all_logs["月份_num"] == sel_month_num) &
@@ -431,10 +413,16 @@ with tab2:
                         )
                         cat_items = grp_live.to_dict("records")
                         tot_exp = float(df_live["支出正數"].sum())
-                        calc_tot_inc = (inc1 - mpf1) + (inc2 - mpf2)
-                        if calc_tot_inc > 0:
-                            tot_inc = calc_tot_inc
-                        remain = tot_inc - tot_exp
+
+                # 計算總收入與本月結餘（相容新版「薪水獎金 + 其他收入」與舊版「收入1/2」）
+                if is_new_sheet_layout:
+                    if (sal_inc + oth_inc) > 0:
+                        tot_inc = sal_inc + oth_inc
+                else:
+                    calc_tot_inc = (inc1 - mpf1) + (inc2 - mpf2)
+                    if calc_tot_inc > 0:
+                        tot_inc = calc_tot_inc
+                remain = tot_inc - tot_exp
 
                 m1, m2, m3 = st.columns(3)
                 m1.metric("💰 本月總收入", f"${tot_inc:,.2f}")
@@ -467,7 +455,7 @@ with tab2:
                         }
                     )
 
-                    if not is_2026_manual and not df_live.empty:
+                    if not df_live.empty:
                         with st.expander("🔍 查看各主分類底下的「子分類」細項明細"):
                             grp_sub = (
                                 df_live.groupby(["主分類", "子分類"], as_index=False)["支出正數"]
@@ -484,24 +472,23 @@ with tab2:
                                 }
                             )
 
-                with st.expander("✏️ 修改當月收入與公積金／強積金"):
+                with st.expander("✏️ 修改當月收入（同步至年度總表）"):
                     with st.form("income_form"):
-                        f_inc1 = st.number_input("收入 1", value=float(inc1), step=100.0)
-                        f_mpf1 = st.number_input("公積金", value=float(mpf1), step=10.0)
-                        f_inc2 = st.number_input("收入 2", value=float(inc2), step=100.0)
-                        f_mpf2 = st.number_input("強積金", value=float(mpf2), step=10.0)
+                        f_sal = st.number_input("薪水獎金（淨收入）", value=float(sal_inc if is_new_sheet_layout else (inc1 + inc2)), step=100.0)
+                        f_oth = st.number_input("其他收入（強積金／獎金等）", value=float(oth_inc if is_new_sheet_layout else (mpf1 + mpf2)), step=50.0)
                         if st.form_submit_button("同步更新至 Google Sheets"):
                             upd_payload = {
                                 "action": "update_income",
                                 "key": API_KEY,
                                 "year": sel_year,
                                 "month_zh": sel_month,
-                                "values": {"收入 1": f_inc1, "公積金": f_mpf1, "收入 2": f_inc2, "強積金": f_mpf2}
+                                "values": {"薪水獎金": f_sal, "其他收入": f_oth}
                             }
                             requests.post(API_URL, json=upd_payload, timeout=15)
                             st.success("✅ 已成功更新當月收入數據！")
                             st.cache_data.clear()
                             st.rerun()
+
 
         # 模式 B：2019～2025 過往年份 ➔ 自動從「流水帳」即時彙整計算！
         else:
