@@ -334,13 +334,14 @@ with tab2:
         st.info("目前尚無年度資料。")
     else:
         col_y, col_m = st.columns(2)
+        cur_year_str = str(datetime.date.today().year)
+        default_y_idx = all_avail_years.index(cur_year_str) if cur_year_str in all_avail_years else 0
         with col_y:
-            sel_year = st.selectbox("選擇年份：", all_avail_years, index=0)
+            sel_year = st.selectbox("選擇年份：", all_avail_years, index=default_y_idx)
         months_zh = ["一月", "二月", "三月", "四月", "五月", "六月", "七月", "八月", "九月", "十月", "十一月", "十二月"]
         cur_m_idx = min(datetime.date.today().month - 1, 11)
         with col_m:
             sel_month = st.selectbox("選擇月份：", months_zh, index=cur_m_idx)
-        sel_month_num = months_zh.index(sel_month) + 1
 
         # 模式 A：有建立「年度預算分頁」（如 2023~2027）
         if sel_year in years_raw:
