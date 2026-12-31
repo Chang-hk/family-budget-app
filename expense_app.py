@@ -462,23 +462,28 @@ with tab2:
                         st.divider()
                         st.markdown("#### 🔍 點選主分類，查看次分類費用構成")
                         main_cat_options = df_cat["費用項目"].tolist()
-                        sel_drill_cat = st.selectbox(
-                            "選擇要檢視細項的主分類：",
-                            main_cat_options,
-                            index=0,
-                            key="drill_main_cat"
-                        )
+                        
+                        drill_col1, drill_col2 = st.columns([2, 1])
+                        with drill_col1:
+                            sel_drill_cat = st.selectbox(
+                                "選擇要檢視細項的主分類：",
+                                main_cat_options,
+                                index=0,
+                                key="drill_main_cat"
+                            )
 
                         df_sub_filtered = df_live[df_live["主分類"] == sel_drill_cat].copy()
                         if not df_sub_filtered.empty:
                             sub_total = float(df_sub_filtered["支出正數"].sum())
-                            grp_sub = (
-                                df_sub_filtered.groupby("子分類", as_index=False)["支出正數"]
-                                .sum()
-                                .rename(columns={"支出正數": "金額 (HKD)"})
-                                .sort_values(by="金額 (HKD)", ascending=False)
-                                .reset_index(drop=True)
-                            )
+                            pct_of_month = (sub_total / tot_exp * 100) if tot_exp > 0 else 0.0
+                            with drill_col2:
+                                st.metric(
+                                    label=f"📌 「{sel_drill_cat}」總金額",
+                                    value=f"${sub_total:,.2f}",
+                                    delta=f"佔本月總支出 {pct_of_month:.1f}%",
+                                    delta_color="off"
+                                )
+
                             grp_sub["佔該類比例 (%)"] = (grp_sub["金額 (HKD)"] / sub_total * 100).round(1)
 
                             # 繪製該主分類底下的「次分類」橫向長條圖
